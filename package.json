@@ -1,0 +1,42 @@
+{
+  "name": "3draft-nexus",
+  "version": "26.12.27001",
+  "description": "Project metadata and logo for 3Draft Nexus, a modular workspace shell built around Blood and 3Draft",
+  "type": "module",
+  "main": "./npm/index.js",
+  "exports": {
+    ".": "./npm/index.js",
+    "./logo.svg": "./assets/3draft-nexus.svg"
+  },
+  "files": [
+    "npm/index.js",
+    "assets/3draft-nexus.svg",
+    "DISCLAIMER.md",
+    "DISCLAIMER.hu.md"
+  ],
+  "scripts": {
+    "test": "node --test npm/index.test.js",
+    "prepack": "npm test"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Pengeszikra/3draft-nexus.git"
+  },
+  "homepage": "https://github.com/Pengeszikra/3draft-nexus#readme",
+  "bugs": {
+    "url": "https://github.com/Pengeszikra/3draft-nexus/issues"
+  },
+  "author": "Vívó Péter",
+  "license": "MIT",
+  "keywords": [
+    "shell",
+    "terminal",
+    "workspace",
+    "3draft",
+    "tiling",
+    "blood"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}
