@@ -1,0 +1,192 @@
+namespace drnexus
+
+const CUBE_V3: str = r##"{"format":"3draft-scene","version":3,"name":"cube","palette":[{"name":"paint","color":"#204060"},{"name":"glass","color":"#ffffff","alpha":0.5}],"objects":[{"name":"a","mesh":{"pos":[-1,-1,-1,1,-1,-1,1,1,-1,-1,1,-1,-1,-1,1,1,-1,1,1,1,1,-1,1,1],"faces":[[4,5,6,7],[1,0,3,2],[1,2,6,5],[0,4,7,3],[3,7,6,2],[0,1,5,4]],"mats":["paint","glass"],"faceMats":[0,3,1,1,-1,2],"faceColors":{"4":"#cc0000","5":"#0f0"}}}]}"##
+
+const WALLS: str = r##"{"format":"3draft-scene","version":1,"name":"walls","view":{"background":"#000000"},"palette":[],"objects":[{"name":"far","mesh":{"positions":[[-5,-5,-1],[5,-5,-1],[5,5,-1],[-5,5,-1]],"faces":[{"v":[0,1,2,3],"color":"#0000ff"}]}},{"name":"near","mesh":{"positions":[[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]],"faces":[{"v":[0,1,2,3],"color":"#ff0000"}]}},{"name":"farther","mesh":{"positions":[[-5,-5,-2],[5,-5,-2],[5,5,-2],[-5,5,-2]],"faces":[{"v":[0,1,2,3],"color":"#00ff00"}]}}]}"##
+
+fn close(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 1e-9 }
+
+test "colors" {
+    assert parse_color("#CC0000") == .Some(Rgb { r: 204u8, g: 0u8, b: 0u8 })
+    assert parse_color("#0f8") == .Some(Rgb { r: 0u8, g: 255u8, b: 136u8 })
+    assert parse_color("red") is .None
+    assert parse_color("#12345g") is .None
+    assert parse_color("") is .None
+}
+
+test "a packed scene keeps its material runs and face colours" {
+    let m = read_scene(CUBE_V3)?
+    assert m.name == "cube"
+    assert m.faces == 6
+    assert m.objects == 1
+    assert m.tris.len() == 12
+    assert m.tris[0].ink.rgb == Rgb { r: 32u8, g: 64u8, b: 96u8 }
+    assert close(m.tris[6].ink.alpha, 0.5)
+    assert m.tris[8].ink.rgb == Rgb { r: 204u8, g: 0u8, b: 0u8 }
+    assert m.tris[10].ink.rgb == Rgb { r: 0u8, g: 255u8, b: 0u8 }
+    // Front face looks along +z, and the box is centred.
+    assert close(m.tris[0].n.z, 1.0)
+    assert m.center == v3(0.0, 0.0, 0.0)
+    assert close(m.radius, std.f64.sqrt(3.0))
+}
+
+test "prototypes are scaled, turned, moved and recoloured" {
+    let m = read_scene(r##"{"format":"3draft-scene","version":3,"palette":[{"name":"b","color":"#010203"}],"prototypes":{"p":{"lods":[{"pos":[0,0,0,1,0,0,0,1,0],"faces":[[0,1,2]],"mats":["a"],"faceMats":[0,1]}]}},"objects":[{"name":"o","proto":"p","at":[10,0,0],"scale":{"a":2,"*":9},"rot":[0,1.5707963267948966],"mats":{"a":"b"}}]}"##)?
+    assert m.tris.len() == 1
+    let t = m.tris[0]
+    assert close(t.a.x, 10.0)
+    // +x turns to -z about y.
+    assert close(t.b.x, 10.0) && close(t.b.z, -2.0)
+    assert close(t.c.y, 2.0)
+    assert t.ink.rgb == Rgb { r: 1u8, g: 2u8, b: 3u8 }
+}
+
+fn refusal(source: str) -> str {
+    try { let _ = read_scene(source)?; "" } catch { e => e.message() }
+}
+
+test "files that are not scenes are refused with a reason" {
+    assert refusal("{").starts_with("not valid JSON")
+    assert refusal(r#"{"format":"3draft-game"}"#) == "a 3draft-game file, not a 3draft-scene"
+    assert refusal("[]") == "not a 3draft-scene file"
+    assert refusal(r#"{"format":"3draft-scene","objects":[]}"#) == "no faces to draw"
+}
+
+test "broken indices and runs do not trap" {
+    let m = read_scene(r##"{"format":"3draft-scene","version":3,"objects":[{"mesh":{"pos":[0,0,0,1,0,0,0,1,0],"faces":[[0,1,2],[0,1,99],[-1,1,2]],"mats":[],"faceMats":[7,900,-1],"faceColors":{"x":"#fff","50":"#fff","0":null}}}]}"##)?
+    assert m.faces == 1
+}
+
+test "the nearest face wins whatever the drawing order" {
+    let m = read_scene(WALLS)?
+    let front = Orbit { yaw: 0.0, pitch: 0.0, ..Orbit.fit(m) }
+    let c = Canvas.new()
+    render(m, front, 200, 100, mut c)
+    let mid = c.pixel(100, 50)
+    assert mid.r > 100u8 && mid.g == 0u8 && mid.b == 0u8
+    // Beside the small red wall the blue one covers the green one.
+    let side = c.pixel(120, 50)
+    assert side.b > 100u8 && side.g == 0u8
+    assert c.pixel(0, 0) == Rgb { r: 0u8, g: 0u8, b: 0u8 }
+    // From behind, the green one is in front.
+    render(m, Orbit { yaw: std.f64.PI, ..front }, 200, 100, mut c)
+    assert c.pixel(100, 50).g > 50u8 && c.pixel(100, 50).r == 0u8
+}
+
+test "see-through faces blend over solid ones" {
+    let m = read_scene(CUBE_V3)?
+    let c = Canvas.new()
+    // The glass is the -x side.
+    render(m, Orbit { yaw: std.f64.HALF_PI, pitch: 0.0, ..Orbit.fit(m) }, 64, 64, mut c)
+    let p = c.pixel(32, 32)
+    assert p.r > 100u8 && p.b > p.r
+}
+
+test "drawing is repeatable, and safe from inside the model" {
+    let m = read_scene(CUBE_V3)?
+    let (a, b) = (Canvas.new(), Canvas.new())
+    let o = Orbit.fit(m)
+    render(m, o, 80, 60, mut a)
+    render(m, o, 80, 60, mut b)
+    assert a.rgba == b.rgba
+    for step in 0..40u64 {
+        let inside = Orbit { dist: 0.05 * step.to_f64() + 0.01, yaw: step.to_f64(), ..o }
+        render(m, inside, 40, 30, mut a)
+    }
+    render(m, o, 0, 0, mut a)
+}
+
+test "halving averages blocks" {
+    let c = Canvas { w: 2, h: 2, rgba: [0, 0, 0, 255, 100, 0, 0, 255, 100, 40, 0, 255, 200, 0, 0, 255], depth: [] }
+    let out: Vec<u8> = []
+    halve(c, mut out)
+    assert out == [100u8, 10u8, 0u8, 255u8]
+}
+
+test "the camera orbits, zooms and slides" {
+    let m = read_scene(CUBE_V3)?
+    let o = Orbit.fit(m)
+    let l = Orbit { yaw: 0.0, pitch: 0.0, ..o }.lens()
+    assert close(l.eye.z, o.dist) && close(l.right.x, 1.0) && close(l.up.y, 1.0)
+    assert o.turned(0.0, 99.0).pitch < 1.5707
+    assert o.zoomed(0.5).dist < o.dist
+    assert o.zoomed(0.0).dist > 0.0
+    let slid = Orbit { yaw: 0.0, pitch: 0.0, ..o }.slid(10.0, 0.0, 100.0)
+    assert slid.center.x < 0.0 && close(slid.center.y, 0.0)
+}
+
+fn seen_from(dist: f64) -> SavedView {
+    SavedView { center: v3(1.0, 2.0, 3.0), dist, yaw: 0.5, pitch: 0.25 }
+}
+
+test "a saved view is used unless the model would be a speck" {
+    let m = read_scene(CUBE_V3)?
+    let r = m.radius
+    let near = Orbit.home(Model { saved: .Some(seen_from(r * 5.0)), ..m.clone() })
+    assert near.dist == r * 5.0 && near.center.y == 2.0 && near.yaw == 0.5
+    assert Orbit.home(Model { saved: .Some(seen_from(r * 100.0)), ..m.clone() }) == Orbit.fit(m)
+    // A camera with a radius and no distance, as many 3Draft files have.
+    let text = "{\"format\":\"3draft-scene\",\"version\":3,\"view\":{\"cam\":{\"center\":[0,0,0],\"radius\":2,\"yaw\":1}},\"objects\":[{\"mesh\":{\"pos\":[0,0,0,1,0,0,0,1,0],\"faces\":[[0,1,2]]}}]}"
+    let .Some(v) = read_scene(text)?.saved else { assert false; return }
+    assert close(v.dist, framing(2.0)) && v.yaw == 1.0
+}
+
+test "panes fill the window and keep their minimum" {
+    let l = Layout {}
+    let a = l.areas(1001.0, 600.0)
+    assert a.terminal.w == 500.0 && a.divider.x == 500.0 && a.scene.x == 501.0
+    assert a.terminal.w + a.divider.w + a.scene.w == 1001.0
+    let far = l.dragged(1001.0, 600.0, 5000.0, 10.0)
+    assert far.areas(1001.0, 600.0).scene.w == MIN_PANE_PT
+    let left = l.dragged(1001.0, 600.0, -50.0, 10.0)
+    assert left.areas(1001.0, 600.0).terminal.w == MIN_PANE_PT
+    let there = l.dragged(1001.0, 600.0, 300.0, 10.0)
+    assert there.areas(1001.0, 600.0).divider.x == 300.0
+    // A window too small for both minimums is shared evenly, and nothing goes negative.
+    for w in [0.0f32, 1.0, 50.0, 200.0] {
+        let s = l.areas(w, w)
+        assert s.terminal.w >= 0.0 && s.scene.w >= 0.0
+    }
+}
+
+test "the title bar stays free" {
+    for split in [Split.SideBySide, Split.Stacked] {
+        let l = Layout { split, top: 32.0 }
+        let a = l.areas(1000.0, 633.0)
+        assert a.terminal.y == 32.0 && a.scene.y + a.scene.h == 633.0
+        assert !l.grabs(1000.0, 633.0, a.divider.x, 10.0)
+        assert l.grabs(1000.0, 633.0, a.divider.x, std.f32.max(a.divider.y, 40.0))
+    }
+    let s = Layout { split: .Stacked, top: 32.0 }
+    assert s.dragged(1000.0, 633.0, 5.0, 300.0).areas(1000.0, 633.0).divider.y == 300.0
+}
+
+test "splits turn, and one pane can fill the window" {
+    let l = Layout {}.turned()
+    assert l.areas(800.0, 601.0).scene.y == 301.0
+    assert l.grabs(800.0, 601.0, 5.0, 302.0)
+    assert !l.grabs(800.0, 601.0, 5.0, 330.0)
+    let solo = l.soloed(.Scene)
+    assert solo.areas(800.0, 601.0).scene == Area { x: 0.0, y: 0.0, w: 800.0, h: 601.0 }
+    assert !solo.grabs(800.0, 601.0, 5.0, 302.0)
+    assert solo.soloed(.Terminal) == l
+}
+
+test "the welcome scene can be read" {
+    let m = read_scene(WELCOME)?
+    assert m.objects == 5
+}
+
+fn misuse(args: [str]) -> str {
+    try { let _ = parse_args(args)?; "" } catch { e => e.why }
+}
+
+test "arguments" {
+    let o = parse_args(["a.3draft", "--run", "ls", "--screenshot", "x.png"])?
+    assert o.scene == .Some("a.3draft") && o.run == "ls" && o.screenshot == .Some("x.png") && !o.send
+    assert parse_args(["open", "b.3draft"])?.send
+    assert misuse(["open"]) == "open needs a scene file"
+    assert misuse(["a", "b"]) == "only one scene can be open"
+    assert misuse(["--run"]) == "--run needs a value"
+    assert misuse(["--what"]) == "unknown option --what"
+}

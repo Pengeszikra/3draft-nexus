@@ -1,0 +1,95 @@
+namespace drnexus
+
+/// The strip between the panes, and how far from it the pointer still grabs it.
+const DIVIDER_PT: f32 = 1.0
+const GRAB_PT: f32 = 4.0
+const MIN_PANE_PT: f32 = 160.0
+
+@derive(Copy, Eq, Show)
+pub enum Pane { Terminal, Scene }
+
+@derive(Copy, Eq, Show)
+pub enum Split { SideBySide, Stacked }
+
+/// Where the two panes are. `ratio` is the terminal's share; `solo` hides the other pane. `top` is
+/// kept free above them for the title bar and its buttons.
+@derive(Copy, Eq, Show)
+pub struct Layout { split: Split = .SideBySide, ratio: f32 = 0.5, solo: Option<Pane> = .None, top: f32 = 0.0 }
+
+@derive(Copy, Eq, Show)
+pub struct Area { x: f32, y: f32, w: f32, h: f32 }
+
+pub fn Area.contains(a: Area, x: f32, y: f32) -> bool {
+    x >= a.x && y >= a.y && x < a.x + a.w && y < a.y + a.h
+}
+
+@derive(Copy, Eq, Show)
+pub struct Areas { terminal: Area, scene: Area, divider: Area }
+
+const NOWHERE: Area = Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+
+/// The terminal's length along the split. Both panes keep their minimum while the window allows it.
+fn first_length(total: f32, ratio: f32) -> f32 {
+    let room = std.f32.max(total - DIVIDER_PT, 0.0)
+    let least = std.f32.min(MIN_PANE_PT, room / 2.0)
+    std.f32.clamp((room * ratio).round(), least, room - least)
+}
+
+/// What is left of a window `tall` points high below the title bar.
+pub fn Layout.below(l: Layout, tall: f32) -> f32 { std.f32.max(tall - l.top, 0.0) }
+
+pub fn Layout.areas(l: Layout, w: f32, tall: f32) -> Areas {
+    let h = l.below(tall)
+    let whole = Area { x: 0.0, y: l.top, w, h }
+    match l.solo {
+        .Some(.Terminal) => return Areas { terminal: whole, scene: NOWHERE, divider: NOWHERE },
+        .Some(.Scene) => return Areas { terminal: NOWHERE, scene: whole, divider: NOWHERE },
+        .None => {}
+    }
+    match l.split {
+        .SideBySide => {
+            let a = first_length(w, l.ratio)
+            let b = a + DIVIDER_PT
+            Areas {
+                terminal: Area { x: 0.0, y: l.top, w: a, h }
+                divider: Area { x: a, y: l.top, w: DIVIDER_PT, h }
+                scene: Area { x: b, y: l.top, w: std.f32.max(w - b, 0.0), h }
+            }
+        }
+        .Stacked => {
+            let a = first_length(h, l.ratio)
+            let b = a + DIVIDER_PT
+            Areas {
+                terminal: Area { x: 0.0, y: l.top, w, h: a }
+                divider: Area { x: 0.0, y: l.top + a, w, h: DIVIDER_PT }
+                scene: Area { x: 0.0, y: l.top + b, w, h: std.f32.max(h - b, 0.0) }
+            }
+        }
+    }
+}
+
+pub fn Layout.grabs(l: Layout, w: f32, h: f32, x: f32, y: f32) -> bool {
+    if l.solo is .Some(_) || y < l.top { return false }
+    let d = l.areas(w, h).divider
+    match l.split {
+        .SideBySide => std.f32.abs(x - d.x) <= GRAB_PT,
+        .Stacked => std.f32.abs(y - d.y) <= GRAB_PT,
+    }
+}
+
+/// Puts the divider under the pointer, as far as the minimum sizes let it go.
+pub fn Layout.dragged(l: Layout, w: f32, h: f32, x: f32, y: f32) -> Layout {
+    let (total, at) = match l.split { .SideBySide => (w, x), .Stacked => (l.below(h), y - l.top) }
+    let room = total - DIVIDER_PT
+    if room <= 0.0 { return l }
+    Layout { ratio: first_length(total, at / room) / room, ..l }
+}
+
+pub fn Layout.turned(l: Layout) -> Layout {
+    Layout { split: if l.split == .SideBySide { .Stacked } else { .SideBySide }, ..l }
+}
+
+/// Fills the window with `p`, or brings the other pane back.
+pub fn Layout.soloed(l: Layout, p: Pane) -> Layout {
+    Layout { solo: if l.solo is .Some(_) { .None } else { .Some(p) }, ..l }
+}
