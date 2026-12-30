@@ -8,7 +8,7 @@ test("public exports match the package and release date format", () => {
   assert.equal(name, pkg.name);
   assert.equal(version, pkg.version);
   assert.match(version, /^\d{2}\.([1-9]|1[0-2])\.([1-9]|[12]\d|3[01])\d{3}$/);
-  assert.equal(status, "foundation");
+  assert.equal(status, "preview");
   assert.deepEqual(project, { name, version, tagline, status });
   assert.ok(Object.isFrozen(project));
 });

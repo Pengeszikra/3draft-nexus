@@ -1,6 +1,6 @@
 {
   "name": "3draft-nexus",
-  "version": "26.12.27001",
+  "version": "26.12.30001",
   "description": "Project metadata and logo for 3Draft Nexus, a modular workspace shell built around Blood and 3Draft",
   "type": "module",
   "main": "./npm/index.js",
