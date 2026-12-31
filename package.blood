@@ -9,6 +9,7 @@ Package {
         Dep { name: "ui.tokens", source: .Blood }
         Dep { name: "pty", source: .Blood, allow_ffi: true }
         Dep { name: "vt", source: .Blood }
+        Dep { name: "image", source: .Blood }
     ]
     // ui.terminal can also speak to remote terminals, so it brings the network packages along.
     // Nexus only starts local shells and never provides a network layer.
